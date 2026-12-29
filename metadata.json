@@ -1,7 +1,7 @@
 {
+  "name": "Lumina Studio",
+  "description": "Local Gemini chat, image and voice workspace",
   "requestFramePermissions": [
     "microphone"
-  ],
-  "name": "Generated cold emails",
-  "description": ""
+  ]
 }

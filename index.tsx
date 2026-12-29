@@ -1,24 +1,23 @@
 
+import './style.css';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
-import { 
-  GoogleGenAI, 
-  Modality, 
-  Type, 
-  GenerateContentResponse,
+import {
+  GoogleGenAI,
+  Modality,
+  Session,
   LiveServerMessage
 } from "@google/genai";
-import { 
-  Send, 
-  Image as ImageIcon, 
-  Mic, 
-  MicOff, 
-  Sparkles, 
-  Search, 
-  Info, 
-  Cpu, 
-  Maximize2, 
-  Plus, 
+import {
+  Send,
+  Image as ImageIcon,
+  Mic,
+  MicOff,
+  Sparkles,
+  Search,
+  Cpu,
+  Maximize2,
+  Plus,
   History,
   Terminal,
   RefreshCcw,
@@ -82,11 +81,29 @@ async function decodeAudioData(
   return buffer;
 }
 
+async function request<T>(operation: string, body: unknown = {}): Promise<T> {
+  const res = await fetch('/api/' + operation, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(95000),
+  });
+  if (!res.headers.get('content-type')?.includes('application/json')) throw Error('Start the Lumina local server.');
+  const data = await res.json();
+  if (!res.ok) throw Error(data.error || 'The request failed. Please retry.');
+  return data;
+}
+
 // --- Components ---
 
 const App = () => {
   const [activeTab, setActiveTab] = useState<'chat' | 'image' | 'voice'>('chat');
-  const [apiKeyValid] = useState(true); // process.env.API_KEY is assumed to be valid
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  useEffect(() => {
+    request<{ configured: boolean }>('status')
+      .then(data => setConfigured(data.configured === true))
+      .catch(() => setConfigured(false));
+  }, []);
 
   return (
     <div className="min-h-screen flex flex-col max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -97,35 +114,39 @@ const App = () => {
           </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight gradient-text">Lumina Studio</h1>
-            <p className="text-xs text-gray-400 font-medium">Gemini 3 Pro Powered</p>
+            <p className="text-xs text-gray-400 font-medium">Gemini workspace</p>
           </div>
         </div>
 
-        <nav className="hidden md:flex items-center gap-1 p-1 rounded-2xl glass">
+        <nav className={configured ? "hidden md:flex items-center gap-1 p-1 rounded-2xl glass" : "hidden"}>
           <TabButton active={activeTab === 'chat'} onClick={() => setActiveTab('chat')} icon={<Terminal size={18}/>} label="Thought Lab" />
           <TabButton active={activeTab === 'image'} onClick={() => setActiveTab('image')} icon={<ImageIcon size={18}/>} label="Canvas" />
           <TabButton active={activeTab === 'voice'} onClick={() => setActiveTab('voice')} icon={<Mic size={18}/>} label="Echo" />
         </nav>
 
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-medium">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            System Ready
-          </div>
-          <button className="p-2 rounded-full hover:bg-gray-800 transition-colors text-gray-400">
-            <Github size={20} />
-          </button>
-        </div>
+        <a href="https://github.com/Ishank2301/N8N-Port-Buildflow" aria-label="GitHub repository"
+           className="p-2 rounded-full hover:bg-gray-800 transition-colors text-gray-400">
+          <Github size={20} />
+        </a>
       </header>
 
-      <main className="flex-1 overflow-hidden relative">
+      <main className="flex-1 relative pb-24 md:pb-0">
+        {configured === null ? <p role="status">Checking local configuration…</p> :
+          !configured ? <section className="glass rounded-2xl p-6 max-w-2xl mx-auto space-y-3" role="status">
+            <h2 className="text-xl font-semibold">Connect your local Gemini server</h2>
+            <p>Copy .env.example to .env.local in the project, set GEMINI_API_KEY there and restart the local server.</p>
+            <p className="text-slate-300">Chat, image generation and microphone capture are disabled until setup is complete.</p>
+            <button className="rounded-lg bg-indigo-600 px-4 py-2" onClick={() => location.reload()}>Check again</button>
+          </section> : <>
+
         {activeTab === 'chat' && <ChatModule />}
         {activeTab === 'image' && <ImageModule />}
         {activeTab === 'voice' && <VoiceModule />}
+          </>}
       </main>
 
       {/* Mobile Nav */}
-      <nav className="md:hidden fixed bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 p-1.5 rounded-2xl glass shadow-2xl z-50">
+      <nav className={configured ? "md:hidden fixed bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 p-1.5 rounded-2xl glass shadow-2xl z-50" : "hidden"}>
         <TabButton active={activeTab === 'chat'} onClick={() => setActiveTab('chat')} icon={<Terminal size={18}/>} label="Chat" />
         <TabButton active={activeTab === 'image'} onClick={() => setActiveTab('image')} icon={<ImageIcon size={18}/>} label="Canvas" />
         <TabButton active={activeTab === 'voice'} onClick={() => setActiveTab('voice')} icon={<Mic size={18}/>} label="Echo" />
@@ -135,11 +156,11 @@ const App = () => {
 };
 
 const TabButton = ({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string }) => (
-  <button 
+  <button
     onClick={onClick}
-    className={`flex items-center gap-2 px-4 py-2 rounded-xl transition-all duration-300 ${
-      active 
-      ? 'bg-indigo-600/20 text-indigo-300 shadow-inner' 
+    className={`flex items-center gap-1 px-2 md:px-4 py-2 rounded-xl transition-all duration-300 ${
+      active
+      ? 'bg-indigo-600/20 text-indigo-300 shadow-inner'
       : 'text-gray-400 hover:text-gray-200 hover:bg-white/5'
     }`}
   >
@@ -152,6 +173,7 @@ const ChatModule = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [error, setError] = useState("");
   const [useSearch, setUseSearch] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -177,22 +199,13 @@ const ChatModule = () => {
     setIsTyping(true);
 
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-      const response = await ai.models.generateContent({
-        model: 'gemini-3-pro-preview',
-        contents: [...messages.map(m => ({
-          role: m.role === 'user' ? 'user' : 'model' as any,
-          parts: [{ text: m.content }]
-        })), { role: 'user', parts: [{ text: input }] }],
-        config: {
-          thinkingConfig: { thinkingBudget: 16000 },
-          tools: useSearch ? [{ googleSearch: {} }] : []
-        }
+      setError("");
+      const { text, urls } = await request<{ text: string; urls: Message['groundingUrls'] }>('chat', {
+        messages: [...messages.slice(-30), userMessage].map(({ role, content }) => ({
+          role, content: content.slice(0, 12000)
+        })),
+        search: useSearch,
       });
-
-      const text = response.text || "I couldn't generate a response.";
-      const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
-      const urls = groundingChunks?.map((chunk: any) => chunk.web).filter(Boolean);
 
       const aiMessage: Message = {
         id: (Date.now() + 1).toString(),
@@ -204,36 +217,32 @@ const ChatModule = () => {
 
       setMessages(prev => [...prev, aiMessage]);
     } catch (err) {
-      console.error(err);
-      setMessages(prev => [...prev, {
-        id: Date.now().toString(),
-        role: 'assistant',
-        content: "Error connecting to the cortex. Please check your connectivity.",
-        timestamp: new Date()
-      }]);
+      setMessages(messages);
+      setInput(input);
+      setError(err instanceof Error ? err.message : 'Unable to send message.');
     } finally {
       setIsTyping(false);
     }
   };
 
   return (
-    <div className="h-[calc(100vh-180px)] flex flex-col glass rounded-3xl overflow-hidden shadow-2xl">
+    <div className="h-[calc(100dvh-210px)] min-h-96 flex flex-col glass rounded-3xl overflow-hidden shadow-2xl">
       <div className="px-6 py-4 border-b border-gray-800 flex justify-between items-center bg-white/5">
         <div className="flex items-center gap-3">
           <Terminal size={18} className="text-indigo-400" />
           <h2 className="font-semibold text-gray-200">Neural Chat Lab</h2>
         </div>
         <div className="flex items-center gap-4">
-          <button 
+          <button
             onClick={() => setUseSearch(!useSearch)}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
               useSearch ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'bg-gray-800 text-gray-500'
             }`}
           >
             <Search size={14} />
-            Search Grounding: {useSearch ? 'ON' : 'OFF'}
+            Search: {useSearch ? 'ON' : 'OFF'}
           </button>
-          <button onClick={() => setMessages([])} className="text-gray-500 hover:text-white transition-colors">
+          <button aria-label="Clear chat" disabled={isTyping} onClick={() => { setMessages([]); setError(""); }} className="text-gray-500 hover:text-white transition-colors">
             <RefreshCcw size={16} />
           </button>
         </div>
@@ -245,25 +254,25 @@ const ChatModule = () => {
             <div className="w-16 h-16 rounded-full bg-indigo-500/10 flex items-center justify-center mb-4">
               <Cpu size={32} className="text-indigo-400" />
             </div>
-            <p className="text-xl font-medium text-gray-300">Awaiting input signals...</p>
-            <p className="text-sm max-w-xs mt-2 text-gray-400">Gemini 3 Pro is ready for complex reasoning, coding, and creative writing.</p>
+            <p className="text-xl font-medium text-gray-300">Start a conversation</p>
+            <p className="text-sm max-w-xs mt-2 text-gray-400">Ask a question or share a writing prompt. Messages go to Gemini.</p>
           </div>
         )}
         {messages.map((m) => (
           <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div className={`max-w-[85%] rounded-2xl px-5 py-3 shadow-lg ${
-              m.role === 'user' 
-              ? 'bg-indigo-600 text-white rounded-tr-none' 
+              m.role === 'user'
+              ? 'bg-indigo-600 text-white rounded-tr-none'
               : 'bg-gray-800/80 text-gray-200 border border-gray-700/50 rounded-tl-none'
             }`}>
               <div className="text-sm whitespace-pre-wrap leading-relaxed">{m.content}</div>
-              
+
               {m.groundingUrls && m.groundingUrls.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-gray-700/50">
                   <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2">Sources:</p>
                   <div className="flex flex-wrap gap-2">
                     {m.groundingUrls.map((link, idx) => (
-                      <a key={idx} href={link.uri} target="_blank" rel="noopener noreferrer" 
+                      <a key={idx} href={link.uri} target="_blank" rel="noopener noreferrer"
                          className="text-xs bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 px-2 py-1 rounded transition-colors flex items-center gap-1">
                         <Maximize2 size={10} />
                         {link.title || 'Source'}
@@ -272,7 +281,7 @@ const ChatModule = () => {
                   </div>
                 </div>
               )}
-              
+
               <div className={`text-[10px] mt-2 opacity-40 font-mono ${m.role === 'user' ? 'text-right' : 'text-left'}`}>
                 {m.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </div>
@@ -293,17 +302,18 @@ const ChatModule = () => {
         )}
       </div>
 
+      {error && <p role="alert" className="px-4 text-red-300">{error}</p>}
       <form onSubmit={handleSend} className="p-4 bg-black/20 border-t border-gray-800">
         <div className="relative flex items-center">
           <input
-            type="text"
+            type="text" disabled={isTyping} maxLength={12000} aria-label="Message"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Type a prompt for the model..."
             className="w-full bg-gray-900 border border-gray-800 text-gray-200 pl-5 pr-14 py-4 rounded-2xl focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all shadow-inner"
           />
-          <button 
-            type="submit"
+          <button
+            type="submit" aria-label="Send message"
             disabled={!input.trim() || isTyping}
             className="absolute right-2.5 p-2.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg shadow-indigo-600/20"
           >
@@ -319,6 +329,7 @@ const ImageModule = () => {
   const [prompt, setPrompt] = useState('');
   const [images, setImages] = useState<GeneratedImage[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [error, setError] = useState("");
   const [aspectRatio, setAspectRatio] = useState('1:1');
 
   const generateImage = async () => {
@@ -326,25 +337,8 @@ const ImageModule = () => {
 
     setIsGenerating(true);
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash-image',
-        contents: {
-          parts: [{ text: prompt }]
-        },
-        config: {
-          imageConfig: { aspectRatio: aspectRatio as any }
-        }
-      });
-
-      let imageUrl = '';
-      for (const part of response.candidates[0].content.parts) {
-        if (part.inlineData) {
-          imageUrl = `data:image/png;base64,${part.inlineData.data}`;
-          break;
-        }
-      }
-
+      setError("");
+      const { imageUrl } = await request<{ imageUrl: string }>('image', { prompt, aspectRatio });
       if (imageUrl) {
         setImages(prev => [{
           id: Date.now().toString(),
@@ -355,26 +349,25 @@ const ImageModule = () => {
         setPrompt('');
       }
     } catch (err) {
-      console.error(err);
-      alert("Imaging failure. The creative engine encountered an error.");
+      setError(err instanceof Error ? err.message : 'Unable to create image.');
     } finally {
       setIsGenerating(false);
     }
   };
 
   return (
-    <div className="h-[calc(100vh-180px)] flex flex-col md:flex-row gap-6">
+    <div className="md:h-[calc(100vh-180px)] flex flex-col md:flex-row gap-6">
       <div className="md:w-1/3 glass rounded-3xl p-6 flex flex-col border border-gray-800 shadow-xl">
         <div className="flex items-center gap-3 mb-6">
           <ImageIcon size={22} className="text-indigo-400" />
           <h2 className="text-xl font-bold text-white">Visual Synthesis</h2>
         </div>
-        
+
         <div className="space-y-6 flex-1">
           <div>
             <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-3">Prompt Concept</label>
-            <textarea 
-              value={prompt}
+            <textarea
+              maxLength={12000} disabled={isGenerating} aria-label="Image prompt" value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder="A futuristic city with floating gardens and purple skylines..."
               className="w-full h-32 bg-gray-900 border border-gray-800 text-gray-200 p-4 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/50 resize-none transition-all"
@@ -385,12 +378,12 @@ const ImageModule = () => {
             <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-3">Aspect Ratio</label>
             <div className="grid grid-cols-3 gap-2">
               {['1:1', '4:3', '16:9'].map(ratio => (
-                <button 
+                <button
                   key={ratio}
                   onClick={() => setAspectRatio(ratio)}
                   className={`py-2 rounded-lg text-xs font-bold transition-all border ${
-                    aspectRatio === ratio 
-                    ? 'bg-indigo-600/20 border-indigo-500 text-indigo-400 shadow-lg shadow-indigo-500/10' 
+                    aspectRatio === ratio
+                    ? 'bg-indigo-600/20 border-indigo-500 text-indigo-400 shadow-lg shadow-indigo-500/10'
                     : 'bg-gray-800 border-gray-700 text-gray-500'
                   }`}
                 >
@@ -401,7 +394,8 @@ const ImageModule = () => {
           </div>
         </div>
 
-        <button 
+        {error && <p role="alert" className="mt-2 text-red-300">{error}</p>}
+        <button
           onClick={generateImage}
           disabled={!prompt.trim() || isGenerating}
           className="w-full mt-6 py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-bold text-sm flex items-center justify-center gap-2 hover:from-indigo-500 hover:to-violet-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-xl shadow-indigo-600/20 group"
@@ -443,9 +437,8 @@ const ImageModule = () => {
                   <p className="text-white text-xs font-medium line-clamp-2 mb-2">{img.prompt}</p>
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] text-gray-400 font-mono">{img.timestamp.toLocaleTimeString()}</span>
-                    <button className="p-2 bg-white/10 rounded-lg hover:bg-white/20 text-white">
-                      <Maximize2 size={14} />
-                    </button>
+                    <a href={img.url} download={'lumina-' + img.id + '.' + img.url.split('/')[1].split(';')[0]}
+                       className="p-2 bg-white/10 rounded-lg hover:bg-white/20 text-white">Download</a>
                   </div>
                 </div>
               </div>
@@ -461,55 +454,84 @@ const VoiceModule = () => {
   const [isActive, setIsActive] = useState(false);
   const [transcriptions, setTranscriptions] = useState<{ role: 'user' | 'ai'; text: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
-  
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const sessionRef = useRef<any>(null);
+
+  const sessionRef = useRef<Session | null>(null);
+  const generation = useRef(0);
+  const streamRef = useRef<MediaStream | null>(null);
+  const contexts = useRef<AudioContext[]>([]);
+  const processor = useRef<ScriptProcessorNode | null>(null);
   const nextStartTimeRef = useRef<number>(0);
   const sourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
 
   const stopConversation = useCallback(() => {
+    generation.current++;
     setIsActive(false);
-    if (sessionRef.current) {
-      sessionRef.current.close?.();
-      sessionRef.current = null;
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    if (processor.current) {
+      processor.current.onaudioprocess = null;
+      processor.current.disconnect();
+      processor.current = null;
     }
+    contexts.current.splice(0).forEach(ctx => { void ctx.close().catch(() => {}); });
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    session?.close();
     sourcesRef.current.forEach(s => s.stop());
     sourcesRef.current.clear();
     nextStartTimeRef.current = 0;
   }, []);
 
+  useEffect(() => {
+    window.addEventListener('pagehide', stopConversation);
+    return () => {
+      window.removeEventListener('pagehide', stopConversation);
+      stopConversation();
+    };
+  }, [stopConversation]);
+
   const startConversation = async () => {
+    const current = ++generation.current;
+    const stale = () => current !== generation.current;
     try {
       setIsActive(true);
       setError(null);
-      
+      setTranscriptions([]);
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-
-      const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
-      const outputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
-      audioContextRef.current = outputCtx;
+      if (stale()) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      const { token, model } = await request<{ token: string; model: string }>('voice');
+      if (stale()) return;
+      const ai = new GoogleGenAI({ apiKey: token, httpOptions: { apiVersion: 'v1alpha' } });
+      const inputCtx = new AudioContext({ sampleRate: 16000 });
+      contexts.current.push(inputCtx);
+      const outputCtx = new AudioContext({ sampleRate: 24000 });
+      contexts.current.push(outputCtx);
 
       const sessionPromise = ai.live.connect({
-        model: 'gemini-2.5-flash-native-audio-preview-09-2025',
+        model,
         callbacks: {
           onopen: () => {
+            if (stale()) return;
             const source = inputCtx.createMediaStreamSource(stream);
             const scriptProcessor = inputCtx.createScriptProcessor(4096, 1, 1);
-            
+
+            processor.current = scriptProcessor;
             scriptProcessor.onaudioprocess = (e) => {
+              if (stale() || !sessionRef.current) return;
               const inputData = e.inputBuffer.getChannelData(0);
               const l = inputData.length;
               const int16 = new Int16Array(l);
               for (let i = 0; i < l; i++) {
-                int16[i] = inputData[i] * 32768;
+                int16[i] = Math.max(-32768, Math.min(32767, inputData[i] * 32768));
               }
               const base64 = encode(new Uint8Array(int16.buffer));
-              
-              sessionPromise.then(session => {
-                session.sendRealtimeInput({ 
-                  media: { data: base64, mimeType: 'audio/pcm;rate=16000' } 
-                });
+
+              sessionRef.current.sendRealtimeInput({
+                audio: { data: base64, mimeType: 'audio/pcm;rate=16000' }
               });
             };
 
@@ -517,6 +539,7 @@ const VoiceModule = () => {
             scriptProcessor.connect(inputCtx.destination);
           },
           onmessage: async (message: LiveServerMessage) => {
+            if (stale()) return;
             if (message.serverContent?.outputTranscription) {
               const text = message.serverContent.outputTranscription.text;
               setTranscriptions(prev => {
@@ -537,17 +560,18 @@ const VoiceModule = () => {
               });
             }
 
-            const base64 = message.serverContent?.modelTurn?.parts[0]?.inlineData?.data;
+            const base64 = message.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
             if (base64 && outputCtx) {
               const audioBuffer = await decodeAudioData(decode(base64), outputCtx, 24000, 1);
+              if (stale()) return;
               const source = outputCtx.createBufferSource();
               source.buffer = audioBuffer;
               source.connect(outputCtx.destination);
-              
+
               nextStartTimeRef.current = Math.max(nextStartTimeRef.current, outputCtx.currentTime);
               source.start(nextStartTimeRef.current);
               nextStartTimeRef.current += audioBuffer.duration;
-              
+
               sourcesRef.current.add(source);
               source.onended = () => sourcesRef.current.delete(source);
             }
@@ -558,14 +582,13 @@ const VoiceModule = () => {
               nextStartTimeRef.current = 0;
             }
           },
-          onerror: (e) => {
-            console.error('Live error:', e);
+          onerror: () => {
+            if (stale()) return;
             setError("Connection disrupted. Please retry.");
             stopConversation();
           },
           onclose: () => {
-            console.debug('Session closed');
-            setIsActive(false);
+            if (!stale()) stopConversation();
           }
         },
         config: {
@@ -579,16 +602,18 @@ const VoiceModule = () => {
         }
       });
 
-      sessionRef.current = await sessionPromise;
-    } catch (err) {
-      console.error(err);
-      setError("Microphone access denied or connection failed.");
-      setIsActive(false);
+      const session = await sessionPromise;
+      if (stale()) session.close();
+      else sessionRef.current = session;
+    } catch {
+      if (stale()) return;
+      setError("Voice unavailable. Check microphone permission, model access and the server key.");
+      stopConversation();
     }
   };
 
   return (
-    <div className="h-[calc(100vh-180px)] flex flex-col items-center justify-center p-6 glass rounded-3xl border border-gray-800 shadow-2xl relative overflow-hidden">
+    <div className="min-h-[calc(100dvh-180px)] flex flex-col items-center justify-center p-6 glass rounded-3xl border border-gray-800 shadow-2xl relative overflow-hidden">
       {/* Background Ambience */}
       <div className={`absolute inset-0 bg-indigo-600/5 transition-opacity duration-1000 ${isActive ? 'opacity-100' : 'opacity-0'}`}>
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-indigo-500/20 rounded-full blur-[100px] animate-pulse"></div>
@@ -597,11 +622,12 @@ const VoiceModule = () => {
       <div className="z-10 text-center space-y-8 w-full max-w-2xl">
         <div className="relative inline-block">
           <div className={`absolute -inset-4 bg-indigo-500/20 rounded-full blur-xl transition-all duration-700 ${isActive ? 'opacity-100 scale-150' : 'opacity-0 scale-50'}`}></div>
-          <button 
+          <button
+            aria-label={isActive ? "Stop microphone" : "Start microphone"}
             onClick={isActive ? stopConversation : startConversation}
             className={`relative w-24 h-24 rounded-full flex items-center justify-center transition-all duration-500 shadow-2xl ${
-              isActive 
-              ? 'bg-red-500 hover:bg-red-600 scale-110' 
+              isActive
+              ? 'bg-red-500 hover:bg-red-600 scale-110'
               : 'bg-indigo-600 hover:bg-indigo-500'
             }`}
           >
@@ -612,9 +638,9 @@ const VoiceModule = () => {
         <div>
           <h2 className="text-3xl font-bold mb-2">{isActive ? 'Lumina is Listening' : 'Echo Voice Companion'}</h2>
           <p className="text-gray-400 max-w-md mx-auto">
-            {isActive 
-              ? "Speak naturally. Our low-latency native audio engine responds in real-time." 
-              : "Experience a natural conversation with Gemini's high-fidelity voice model."}
+            {isActive
+              ? "Speak naturally. Our low-latency native audio engine responds in real-time."
+              : "Starting a call sends your microphone audio to Gemini until you stop or leave this tab."}
           </p>
         </div>
 
@@ -631,8 +657,8 @@ const VoiceModule = () => {
                 {t.role === 'user' ? 'Input' : 'Lumina'}
               </span>
               <p className={`px-4 py-2 rounded-2xl text-sm ${
-                t.role === 'user' 
-                ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-300' 
+                t.role === 'user'
+                ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-300'
                 : 'text-gray-200'
               }`}>
                 {t.text}
