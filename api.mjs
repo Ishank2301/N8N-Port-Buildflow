@@ -19,11 +19,17 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
   return async function api(req, res, next) {
     if (!req.url.startsWith('/api/')) return next();
     const reply = (code, data) => respond(res, code, data);
-    if (req.url === '/api/health' && req.method === 'GET') {
+    if (['/api/health', '/api/live'].includes(req.url) && req.method === 'GET') {
       try {
-        if (store.ready() && apiKey) return reply(200, { status: 'ok' });
-      } catch { /* Return a generic failure. */ }
-      return reply(503, { status: 'unavailable' });
+        if (await store.ready()) {
+          const connected = { database: 'connected', storage: store.storage || 'sqlite' };
+          if (req.url === '/api/live') return reply(200, { status: 'ok', ...connected });
+          return reply(apiKey ? 200 : 503, {
+            status: apiKey ? 'ok' : 'generation_disabled', ...connected, geminiConfigured: Boolean(apiKey),
+          });
+        }
+      } catch { /* Never expose database connection information. */ }
+      return reply(503, { status: 'unavailable', database: 'unavailable' });
     }
     const host = req.headers.host;
     const allowed = env.APP_ORIGIN
@@ -34,7 +40,9 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
     if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json') {
       return reply(400, { error: 'A JSON POST is required.' });
     }
-    const authorized = store.authorized(req);
+    let authorized;
+    try { authorized = await store.authorized(req); }
+    catch { return reply(503, { error: 'Workspace storage is unavailable.' }); }
     if (req.url === '/api/status') return reply(200, {
       configured: Boolean(apiKey), locked: !authorized, hosted: Boolean(env.APP_ORIGIN),
     });
@@ -55,22 +63,22 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
     }
     try {
       if (req.url === '/api/login') {
-        if (!store.allow('login', 10, 60000)) return reply(429, { error: 'Wait one minute and try again.' });
-        return store.login(res, body.key) ? reply(200, { ok: true }) : reply(401, { error: 'Access denied.' });
+        if (!await store.allow('login', 10, 60000)) return reply(429, { error: 'Wait one minute and try again.' });
+        return await store.login(res, body.key) ? reply(200, { ok: true }) : reply(401, { error: 'Access denied.' });
       }
       if (req.url === '/api/logout') {
-        store.logout(req, res);
+        await store.logout(req, res);
         return reply(200, { ok: true });
       }
       if (req.url === '/api/history' || req.url === '/api/clear') {
         if (!['chat', 'image'].includes(body.kind)) return reply(400, { error: 'Invalid history type.' });
-        if (req.url === '/api/clear') store.clear(body.kind);
-        return reply(200, { items: store.list(body.kind) });
+        if (req.url === '/api/clear') await store.clear(body.kind);
+        return reply(200, { items: await store.list(body.kind) });
       }
       if (!apiKey) return reply(503, { error: 'The server needs a Gemini key.' });
       const quota = { '/api/chat': 60, '/api/image': 8, '/api/voice': 4 }[req.url];
       if (!quota) return reply(404, { error: 'Unknown operation.' });
-      if (!store.allow(req.url, quota, 3600000)) return reply(429, { error: 'Hourly workspace limit reached.' });
+      if (!await store.allow(req.url, quota, 3600000)) return reply(429, { error: 'Hourly workspace limit reached.' });
       if (req.url === '/api/voice') {
         const model = env.GEMINI_VOICE_MODEL || 'gemini-3.8-live';
         // The pinned SDK uses v1alpha for constrained WebSocket sessions.
@@ -90,7 +98,7 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
       if (req.url === '/api/chat') {
         const { prompt, search } = body;
         if (!isPrompt(prompt)) return reply(400, { error: 'Check your message length.' });
-        const messages = store.list('chat').map(({ role, content }) => ({role, content: content.slice(0, 12000)}));
+        const messages = (await store.list('chat')).map(({ role, content }) => ({role, content: content.slice(0, 12000)}));
         messages.push({role: 'user', content: prompt});
         const response = await client.models.generateContent({
           model: env.GEMINI_CHAT_MODEL || 'gemini-3.8-flash',
@@ -105,7 +113,7 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
           .filter(link => link?.uri?.startsWith('https://'))
           .map(({ uri, title }) => ({ uri, title }));
         if (!response.text) return reply(422, { error: 'No text returned. Try another prompt.' });
-        store.save('chat', [{ role: 'user', content: prompt },
+        await store.save('chat', [{ role: 'user', content: prompt },
           { role: 'assistant', content: response.text, groundingUrls: urls }]);
         return reply(200, { text: response.text, urls });
       }
@@ -123,11 +131,12 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
         if (!image) return reply(422, { error: 'No image returned. Try another prompt.' });
         const imageUrl = 'data:' + image.mimeType + ';base64,' + image.data;
         if (imageUrl.length > 8 * 1024 * 1024) return reply(422, { error: 'Image exceeds the gallery size limit.' });
-        store.save('image', [{ prompt: body.prompt, url: imageUrl }]);
+        await store.save('image', [{ prompt: body.prompt, url: imageUrl }]);
         return reply(200, { imageUrl });
       }
       return reply(404, { error: 'Unknown operation.' });
     } catch (error) {
+      if (error?.storage) return reply(503, { error: 'Workspace storage is unavailable.' });
       if (error?.status === 429) return reply(429, { error: 'Quota exceeded. Try later.' });
       return reply(502, { error: 'Gemini request failed. Check the server key, model availability and network.' });
     }

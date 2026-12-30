@@ -60,3 +60,34 @@ test('only returns single-use voice session credentials', async () => {
   assert.equal(res.body.token, 'auth_tokens/test');
   assert.ok(!JSON.stringify(res.body).includes('fixture'));
 });
+
+test('liveness checks storage while health also requires generation configuration', async () => {
+  const check = async (path, ready) => {
+    const req = { method: 'GET', url: '/api/' + path };
+    const res = {
+      writeHead(status) { this.status = status; },
+      end(data) { this.body = JSON.parse(data); },
+    };
+    await createApi({}, undefined, { storage: 'postgresql', ready })(req, res);
+    return [res.status, res.body];
+  };
+  const ready = async () => true;
+  assert.deepEqual(await check('live', ready), [200, {
+    status: 'ok', database: 'connected', storage: 'postgresql',
+  }]);
+  assert.deepEqual(await check('health', ready), [503, {
+    status: 'generation_disabled', database: 'connected', storage: 'postgresql', geminiConfigured: false,
+  }]);
+  for (const route of ['live', 'health']) {
+    assert.deepEqual(await check(route, async () => { throw Error('private'); }),
+      [503, { status: 'unavailable', database: 'unavailable' }]);
+  }
+});
+
+test('an asynchronous authorization result cannot bypass the owner check', async () => {
+  const origin = 'https://example.org';
+  const req = { method: 'POST', url: '/api/history', headers: { origin, 'content-type': 'application/json' } };
+  const res = { writeHead(status) { this.status = status; }, end() {} };
+  await createApi({ APP_ORIGIN: origin }, undefined, { authorized: async () => false })(req, res);
+  assert.equal(res.status, 401);
+});

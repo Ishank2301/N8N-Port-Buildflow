@@ -5,6 +5,22 @@ import { dirname } from 'node:path';
 
 const digest = value => createHash('sha256').update(value).digest();
 const cookie = 'lumina_session';
+export function sessionBinding(origin, owner) {
+  const sessionId = req => digest((req.headers.cookie || '').split('; ')
+    .find(part => part.startsWith(cookie + '='))?.slice(cookie.length + 1) || '');
+  const setCookie = (res, value, age) => res.setHeader('Set-Cookie', cookie + '=' + value +
+    '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + age + (origin ? '; Secure' : ''));
+  // This is a single-owner workspace. Rotate the access key to invalidate all sessions.
+  const binding = digest(owner || '').toString('hex');
+  const bound = req => digest(binding + sessionId(req).toString('hex'));
+  function authenticate(key) {
+    if (!origin || typeof key !== 'string' || !timingSafeEqual(digest(owner), digest(key))) return null;
+    const id = randomBytes(32).toString('hex');
+    return { id, hash: digest(binding + digest(id).toString('hex')) };
+  }
+  return { bound, authenticate, setCookie };
+}
+
 export function workspace(env) {
   const origin = env.APP_ORIGIN;
   const owner = env.LUMINA_ACCESS_KEY?.trim();
@@ -23,13 +39,7 @@ export function workspace(env) {
     CREATE TABLE IF NOT EXISTS quota (bucket TEXT PRIMARY KEY, used INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, payload TEXT NOT NULL);
   `);
-  const sessionId = req => digest((req.headers.cookie || '').split('; ')
-    .find(part => part.startsWith(cookie + '='))?.slice(cookie.length + 1) || '');
-  const setCookie = (res, value, age) => res.setHeader('Set-Cookie', cookie + '=' + value +
-    '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + age + (origin ? '; Secure' : ''));
-  // This is a single-owner workspace. Rotate the access key to invalidate all sessions.
-  const binding = digest(owner || '').toString('hex');
-  const bound = req => digest(binding + sessionId(req).toString('hex'));
+  const { bound, authenticate, setCookie } = sessionBinding(origin, owner);
   return {
     close() { db.close(); },
     authorized(req) {
@@ -37,12 +47,12 @@ export function workspace(env) {
         .get(bound(req), Date.now()));
     },
     login(res, key) {
-      if (!origin || typeof key !== 'string' || !timingSafeEqual(digest(owner), digest(key))) return false;
-      const id = randomBytes(32).toString('hex');
+      const session = authenticate(key);
+      if (!session) return false;
       db.prepare('DELETE FROM sessions WHERE expires <= ?').run(Date.now());
       db.prepare('INSERT INTO sessions VALUES (?, ?)').run(
-        digest(binding + digest(id).toString('hex')), Date.now() + 8 * 3600_000);
-      setCookie(res, id, 8 * 3600);
+        session.hash, Date.now() + 8 * 3600_000);
+      setCookie(res, session.id, 8 * 3600);
       return true;
     },
     logout(req, res) {
