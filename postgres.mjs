@@ -1,10 +1,11 @@
 import postgres from 'postgres';
 import { sessionBinding } from './workspace.mjs';
 
-export function postgresWorkspace(env) {
+export function postgresWorkspace(env, localDev = false) {
   const origin = env.APP_ORIGIN;
   const owner = env.LUMINA_ACCESS_KEY?.trim();
-  if (!origin?.startsWith('https://') || new URL(origin).origin !== origin ||
+  const loopback = localDev && origin === 'http://127.0.0.1:3000';
+  if ((!loopback && !origin?.startsWith('https://')) || new URL(origin).origin !== origin ||
       !owner || owner.length < 32 || !env.DATABASE_URL) {
     throw Error('Set a canonical HTTPS origin, private access key and database connection.');
   }

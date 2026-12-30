@@ -4,7 +4,19 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, unlinkSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { workspace } from './workspace.mjs';
+import { workspace, sessionBinding } from './workspace.mjs';
+import { postgresWorkspace } from './postgres.mjs';
+
+test('only a local development binding accepts the loopback origin', () => {
+  const env = { APP_ORIGIN: 'http://127.0.0.1:3000', LUMINA_ACCESS_KEY: randomBytes(32).toString('hex'), DATABASE_URL: 'postgres://localhost/example' };
+  assert.throws(() => postgresWorkspace(env));
+  assert.throws(() => postgresWorkspace({ ...env, APP_ORIGIN: 'http://example.org' }, true));
+  let cookie;
+  const binding = sessionBinding(env.APP_ORIGIN, env.LUMINA_ACCESS_KEY);
+  binding.setCookie({ setHeader(name, value) { cookie = value; } }, 'test', 1);
+  assert.match(cookie, /HttpOnly.*SameSite=Strict/);
+  assert.doesNotMatch(cookie, /Secure/);
+});
 
 test('hosted API refuses unsafe settings', () => {
   assert.throws(() => workspace({ APP_ORIGIN: 'http://example.org' }));

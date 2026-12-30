@@ -14,6 +14,7 @@ function isPrompt(value) {
   return typeof value === 'string' && value.trim() && value.length <= 12000;
 }
 
+/** @param {ReturnType<typeof workspace> | ReturnType<typeof import('./postgres.mjs').postgresWorkspace>} [store] */
 export function createApi(env, clientFactory = options => new GoogleGenAI(options), store = workspace(env)) {
   const apiKey = env.GEMINI_API_KEY?.trim();
   return async function api(req, res, next) {

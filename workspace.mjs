@@ -9,7 +9,7 @@ export function sessionBinding(origin, owner) {
   const sessionId = req => digest((req.headers.cookie || '').split('; ')
     .find(part => part.startsWith(cookie + '='))?.slice(cookie.length + 1) || '');
   const setCookie = (res, value, age) => res.setHeader('Set-Cookie', cookie + '=' + value +
-    '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + age + (origin ? '; Secure' : ''));
+    '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + age + (origin && origin !== 'http://127.0.0.1:3000' ? '; Secure' : ''));
   // This is a single-owner workspace. Rotate the access key to invalidate all sessions.
   const binding = digest(owner || '').toString('hex');
   const bound = req => digest(binding + sessionId(req).toString('hex'));
