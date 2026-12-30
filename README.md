@@ -1,6 +1,12 @@
 # Lumina Studio
 
-A single-owner React and TypeScript workspace for Gemini chat, image generation and live voice. The Node 24 server serves both the Vite build and the same-origin API. SQLite holds revocable sessions, hourly usage limits, the last 30 messages and the last six images. Clear controls delete the corresponding database records. Voice streams directly to Gemini through a short-lived session. Transcripts remain transient.
+A single-owner React and TypeScript workspace for Gemini chat, image generation and live voice. The Node 24 server serves both the Vite build and the same-origin API. Production uses PostgreSQL. Local development uses SQLite. Both hold revocable sessions, hourly usage limits, the last 30 messages and the last six images. Clear controls delete the corresponding database records. Voice streams directly to Gemini through a short-lived session. Transcripts remain transient.
+
+## Hosted workspace
+
+[Open Lumina Studio](https://ishank-lumina-studio.vercel.app/) with the private workspace access key. [Database liveness](https://ishank-lumina-studio.vercel.app/api/live) checks the PostgreSQL schema. [Generation readiness](https://ishank-lumina-studio.vercel.app/api/health) also checks whether the server has a Gemini key. Without that key the readiness endpoint returns HTTP 503 with `generation_disabled`. Sign-in, sign-out and the authenticated history endpoints remain available.
+
+On Vercel, deploy the repository root with the Vite preset and Node 24. The function in `api/[operation].mjs` handles the same-origin API. Connect a dedicated Neon PostgreSQL database to production only. The server reads `DATABASE_URL` and initializes its tables on first access. Set `APP_ORIGIN` to the exact public HTTPS origin without a trailing slash. Set a randomly generated `LUMINA_ACCESS_KEY` of at least 32 characters and `GEMINI_API_KEY` as server-side secrets. Redeploy after changing environment variables. Never use a Vite prefix for secrets. Keep preview credentials and data separate.
 
 ## Development
 
@@ -8,7 +14,7 @@ Run `npm ci` with Node 24. Copy `.env.example` to `.env.local` and set `GEMINI_A
 
 Run `npm test`, `npm run lint` and `npm run build`. Tests use a real SQLite database and isolated SDK fixtures. They do not verify Gemini access. Check the model IDs against the models available to your account and override `GEMINI_CHAT_MODEL`, `GEMINI_IMAGE_MODEL` and `GEMINI_VOICE_MODEL` as needed.
 
-## HTTPS service
+## Self-hosted HTTPS service with SQLite
 
 1. Use one long-running container or Node 24 process behind HTTPS. Build the supplied Dockerfile or run `npm ci && npm run build` followed by `npm start`. Pass environment variables to that process. Never add secrets to Vite client variables.
 2. Set `APP_ORIGIN` to the exact public HTTPS origin without a trailing slash. Set `GEMINI_API_KEY` and a separate randomly generated `LUMINA_ACCESS_KEY` of at least 32 characters in the host secret manager. Use the access key to sign in. Rotating it invalidates previous sessions.
