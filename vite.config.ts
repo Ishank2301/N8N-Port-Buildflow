@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => {
   };
   return {
     base: './',
-    server: { port: 3000, host: '127.0.0.1', cors: false },
+    server: { port: 3000, host: '127.0.0.1', cors: false, fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.data/**', '**/*.sqlite*'] } },
     preview: { host: '127.0.0.1', cors: false },
     plugins: [react(), tailwindcss(), {
       name: 'lumina-local-api',

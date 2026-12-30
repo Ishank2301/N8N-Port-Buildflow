@@ -16,13 +16,13 @@ async function run(route, body = {}, client, origin = 'http://127.0.0.1:3000') {
     },
     end(data) { this.body = JSON.parse(data); },
   };
-  await createApi(client ? { GEMINI_API_KEY: 'fixture' } : {}, () => client)(request, res);
+  await createApi({ LUMINA_DB: ':memory:', ...(client ? { GEMINI_API_KEY: 'fixture' } : {}) }, () => client)(request, res);
   return res;
 }
 
 test('rejects foreign origins and missing configuration', async () => {
   assert.equal((await run('status', {}, null, 'https://example.org')).status, 403);
-  assert.deepEqual((await run('status')).body, { configured: false });
+  assert.deepEqual((await run('status')).body, { configured: false, hosted: false, locked: false });
   for (const path of ['chat', 'image', 'voice']) assert.equal((await run(path)).status, 503);
 });
 
@@ -32,14 +32,14 @@ test('refuses invalid and oversized requests before inference', async () => {
   assert.equal((await run('chat', { data: 'x'.repeat(140000) }, {})).status, 413);
 });
 
-test('filters grounding links and maps assistant history to the model role', async () => {
+test('filters grounding links and accepts a new user message', async () => {
   const client = { models: { generateContent: async ({ contents }) => {
-    assert.equal(contents[0].role, 'model');
+    assert.equal(contents[0].role, 'user');
     return { text: 'example', candidates: [{ groundingMetadata: { groundingChunks: [
       { web: { uri: 'https://example.org' } }, { web: { uri: 'javascript:void(0)' } },
     ] } }] };
   } } };
-  const res = await run('chat', { messages: [{ role: 'assistant', content: 'hi' }] }, client);
+  const res = await run('chat', { prompt: 'hi' }, client);
   assert.deepEqual(res.body, { text: 'example', urls: [{ uri: 'https://example.org' }] });
 });
 

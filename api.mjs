@@ -1,3 +1,4 @@
+import { workspace } from './workspace.mjs';
 import { GoogleGenAI } from '@google/genai';
 
 function respond(res, code, data) {
@@ -13,23 +14,31 @@ function isPrompt(value) {
   return typeof value === 'string' && value.trim() && value.length <= 12000;
 }
 
-// This local development and preview API is not a public inference proxy.
-export function createApi(env, clientFactory = options => new GoogleGenAI(options)) {
+export function createApi(env, clientFactory = options => new GoogleGenAI(options), store = workspace(env)) {
   const apiKey = env.GEMINI_API_KEY?.trim();
   return async function api(req, res, next) {
     if (!req.url.startsWith('/api/')) return next();
     const reply = (code, data) => respond(res, code, data);
-    const host = req.headers.host;
-    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
-        !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ||
-        req.headers.origin !== 'http://' + host) {
-      return reply(403, { error: 'Use the local app on localhost or 127.0.0.1.' });
+    if (req.url === '/api/health' && req.method === 'GET') {
+      try {
+        if (store.ready() && apiKey) return reply(200, { status: 'ok' });
+      } catch { /* Return a generic failure. */ }
+      return reply(503, { status: 'unavailable' });
     }
+    const host = req.headers.host;
+    const allowed = env.APP_ORIGIN
+      ? req.headers.origin === env.APP_ORIGIN
+      : ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+        && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) && req.headers.origin === 'http://' + host;
+    if (!allowed) return reply(403, { error: 'Use the configured app origin.' });
     if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json') {
       return reply(400, { error: 'A JSON POST is required.' });
     }
-    if (req.url === '/api/status') return reply(200, { configured: Boolean(apiKey) });
-    if (!apiKey) return reply(503, { error: 'Set GEMINI_API_KEY on the local server and restart.' });
+    const authorized = store.authorized(req);
+    if (req.url === '/api/status') return reply(200, {
+      configured: Boolean(apiKey), locked: !authorized, hosted: Boolean(env.APP_ORIGIN),
+    });
+    if (!authorized && req.url !== '/api/login') return reply(401, { error: 'Sign in again.' });
     let body;
     try {
       const chunks = [];
@@ -45,6 +54,23 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
       return reply(400, { error: 'Invalid request body.' });
     }
     try {
+      if (req.url === '/api/login') {
+        if (!store.allow('login', 10, 60000)) return reply(429, { error: 'Wait one minute and try again.' });
+        return store.login(res, body.key) ? reply(200, { ok: true }) : reply(401, { error: 'Access denied.' });
+      }
+      if (req.url === '/api/logout') {
+        store.logout(req, res);
+        return reply(200, { ok: true });
+      }
+      if (req.url === '/api/history' || req.url === '/api/clear') {
+        if (!['chat', 'image'].includes(body.kind)) return reply(400, { error: 'Invalid history type.' });
+        if (req.url === '/api/clear') store.clear(body.kind);
+        return reply(200, { items: store.list(body.kind) });
+      }
+      if (!apiKey) return reply(503, { error: 'The server needs a Gemini key.' });
+      const quota = { '/api/chat': 60, '/api/image': 8, '/api/voice': 4 }[req.url];
+      if (!quota) return reply(404, { error: 'Unknown operation.' });
+      if (!store.allow(req.url, quota, 3600000)) return reply(429, { error: 'Hourly workspace limit reached.' });
       if (req.url === '/api/voice') {
         const model = env.GEMINI_VOICE_MODEL || 'gemini-3.8-live';
         // The pinned SDK uses v1alpha for constrained WebSocket sessions.
@@ -62,11 +88,10 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
       }
       const client = clientFactory({ apiKey, httpOptions: { timeout: 90000 } });
       if (req.url === '/api/chat') {
-        const { messages, search } = body;
-        if (!Array.isArray(messages) || !messages.length || messages.length > 31 ||
-            messages.some(m => !m || !['user', 'assistant'].includes(m.role) || !isPrompt(m.content))) {
-          return reply(400, { error: 'Check your message and conversation length.' });
-        }
+        const { prompt, search } = body;
+        if (!isPrompt(prompt)) return reply(400, { error: 'Check your message length.' });
+        const messages = store.list('chat').map(({ role, content }) => ({role, content: content.slice(0, 12000)}));
+        messages.push({role: 'user', content: prompt});
         const response = await client.models.generateContent({
           model: env.GEMINI_CHAT_MODEL || 'gemini-3.8-flash',
           contents: messages.map(m => ({
@@ -80,6 +105,8 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
           .filter(link => link?.uri?.startsWith('https://'))
           .map(({ uri, title }) => ({ uri, title }));
         if (!response.text) return reply(422, { error: 'No text returned. Try another prompt.' });
+        store.save('chat', [{ role: 'user', content: prompt },
+          { role: 'assistant', content: response.text, groundingUrls: urls }]);
         return reply(200, { text: response.text, urls });
       }
       if (req.url === '/api/image') {
@@ -94,7 +121,10 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
         const image = response.candidates?.[0]?.content?.parts?.find(part =>
           /^image\/(png|jpeg|webp)$/.test(part.inlineData?.mimeType) && part.inlineData?.data)?.inlineData;
         if (!image) return reply(422, { error: 'No image returned. Try another prompt.' });
-        return reply(200, { imageUrl: 'data:' + image.mimeType + ';base64,' + image.data });
+        const imageUrl = 'data:' + image.mimeType + ';base64,' + image.data;
+        if (imageUrl.length > 8 * 1024 * 1024) return reply(422, { error: 'Image exceeds the gallery size limit.' });
+        store.save('image', [{ prompt: body.prompt, url: imageUrl }]);
+        return reply(200, { imageUrl });
       }
       return reply(404, { error: 'Unknown operation.' });
     } catch (error) {

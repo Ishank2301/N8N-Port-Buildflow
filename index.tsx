@@ -88,8 +88,9 @@ async function request<T>(operation: string, body: unknown = {}): Promise<T> {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(95000),
   });
-  if (!res.headers.get('content-type')?.includes('application/json')) throw Error('Start the Lumina local server.');
+  if (!res.headers.get('content-type')?.includes('application/json')) throw Error('The server is unavailable.');
   const data = await res.json();
+  if (res.status === 401 && operation !== 'login') location.reload();
   if (!res.ok) throw Error(data.error || 'The request failed. Please retry.');
   return data;
 }
@@ -99,10 +100,16 @@ async function request<T>(operation: string, body: unknown = {}): Promise<T> {
 const App = () => {
   const [activeTab, setActiveTab] = useState<'chat' | 'image' | 'voice'>('chat');
   const [configured, setConfigured] = useState<boolean | null>(null);
+  const [locked, setLocked] = useState(false);
+  const [hosted, setHosted] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => {
-    request<{ configured: boolean }>('status')
-      .then(data => setConfigured(data.configured === true))
-      .catch(() => setConfigured(false));
+    request<{ configured: boolean; locked: boolean; hosted: boolean }>('status')
+      .then(data => {
+        setLocked(data.locked);
+        setHosted(data.hosted);
+        setConfigured(data.configured && !data.locked);
+      }).catch(() => {setError('Cannot reach the API.'); setConfigured(false);});
   }, []);
 
   return (
@@ -124,6 +131,7 @@ const App = () => {
           <TabButton active={activeTab === 'voice'} onClick={() => setActiveTab('voice')} icon={<Mic size={18}/>} label="Echo" />
         </nav>
 
+        {hosted && !locked && <button onClick={() => request('logout').then(() => location.reload()).catch(() => setError('Sign-out failed. Retry.'))}>Sign out</button>}
         <a href="https://github.com/Ishank2301/N8N-Port-Buildflow" aria-label="GitHub repository"
            className="p-2 rounded-full hover:bg-gray-800 transition-colors text-gray-400">
           <Github size={20} />
@@ -131,10 +139,23 @@ const App = () => {
       </header>
 
       <main className="flex-1 relative pb-24 md:pb-0">
-        {configured === null ? <p role="status">Checking local configuration…</p> :
+        {error && <p role="alert" className="text-rose-300">{error}</p>}
+        {locked ? <form className="glass rounded-2xl p-6 max-w-md mx-auto space-y-4"
+          onSubmit={async event => {
+            event.preventDefault();
+            const key = new FormData(event.currentTarget).get('key');
+            try { await request('login', {key}); location.reload(); }
+            catch (e) {setError(e instanceof Error ? e.message : 'Sign-in failed.');}
+          }}>
+          <h2 className="text-xl font-semibold">Private workspace</h2>
+          <label className="block" htmlFor="key">Workspace access key</label>
+          <input id="key" type="password" name="key" required autoComplete="current-password"
+             className="block w-full rounded-lg bg-gray-900 p-3"/>
+          <button className="rounded-lg bg-indigo-600 px-4 py-2">Sign in</button>
+        </form> : configured === null ? <p role="status">Checking configuration…</p> :
           !configured ? <section className="glass rounded-2xl p-6 max-w-2xl mx-auto space-y-3" role="status">
-            <h2 className="text-xl font-semibold">Connect your local Gemini server</h2>
-            <p>Copy .env.example to .env.local in the project, set GEMINI_API_KEY there and restart the local server.</p>
+            <h2 className="text-xl font-semibold">Connect the Gemini server</h2>
+            <p>Configure GEMINI_API_KEY on the server and restart the service.</p>
             <p className="text-slate-300">Chat, image generation and microphone capture are disabled until setup is complete.</p>
             <button className="rounded-lg bg-indigo-600 px-4 py-2" onClick={() => location.reload()}>Check again</button>
           </section> : <>
@@ -172,6 +193,12 @@ const TabButton = ({ active, onClick, icon, label }: { active: boolean; onClick:
 const ChatModule = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
+  const [loadingChat, setLoadingChat] = useState(true);
+  useEffect(() => {
+    request<{items: Message[]}>('history', {kind: 'chat'})
+      .then(({items}) => {setMessages(items.map(i => ({...i, timestamp: new Date(i.timestamp)}))); setLoadingChat(false);})
+      .catch(() => setError('Conversation unavailable. Reload to retry.'));
+  }, []);
   const [isTyping, setIsTyping] = useState(false);
   const [error, setError] = useState("");
   const [useSearch, setUseSearch] = useState(true);
@@ -185,7 +212,7 @@ const ChatModule = () => {
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!input.trim() || isTyping) return;
+    if (!input.trim() || isTyping || loadingChat) return;
 
     const userMessage: Message = {
       id: Date.now().toString(),
@@ -201,9 +228,7 @@ const ChatModule = () => {
     try {
       setError("");
       const { text, urls } = await request<{ text: string; urls: Message['groundingUrls'] }>('chat', {
-        messages: [...messages.slice(-30), userMessage].map(({ role, content }) => ({
-          role, content: content.slice(0, 12000)
-        })),
+        prompt: input,
         search: useSearch,
       });
 
@@ -215,7 +240,7 @@ const ChatModule = () => {
         groundingUrls: urls
       };
 
-      setMessages(prev => [...prev, aiMessage]);
+      setMessages(prev => [...prev, aiMessage].slice(-30));
     } catch (err) {
       setMessages(messages);
       setInput(input);
@@ -242,7 +267,7 @@ const ChatModule = () => {
             <Search size={14} />
             Search: {useSearch ? 'ON' : 'OFF'}
           </button>
-          <button aria-label="Clear chat" disabled={isTyping} onClick={() => { setMessages([]); setError(""); }} className="text-gray-500 hover:text-white transition-colors">
+          <button aria-label="Clear chat" disabled={isTyping || loadingChat} onClick={() => request('clear', {kind:'chat'}).then(() => {setMessages([]); setError('');}).catch(() => setError('Unable to clear chat.'))} className="text-gray-500 hover:text-white transition-colors">
             <RefreshCcw size={16} />
           </button>
         </div>
@@ -314,7 +339,7 @@ const ChatModule = () => {
           />
           <button
             type="submit" aria-label="Send message"
-            disabled={!input.trim() || isTyping}
+            disabled={!input.trim() || isTyping || loadingChat}
             className="absolute right-2.5 p-2.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg shadow-indigo-600/20"
           >
             <Send size={20} />
@@ -332,8 +357,14 @@ const ImageModule = () => {
   const [error, setError] = useState("");
   const [aspectRatio, setAspectRatio] = useState('1:1');
 
+  const [loadingGallery, setLoadingGallery] = useState(true);
+  useEffect(() => {
+    request<{items: GeneratedImage[]}>('history', {kind:'image'})
+      .then(({items}) => {setImages(items.reverse().map(i => ({...i, timestamp: new Date(i.timestamp)}))); setLoadingGallery(false);})
+      .catch(() => setError('Gallery unavailable. Reload to retry.'));
+  }, []);
   const generateImage = async () => {
-    if (!prompt.trim() || isGenerating) return;
+    if (!prompt.trim() || isGenerating || loadingGallery) return;
 
     setIsGenerating(true);
     try {
@@ -345,7 +376,7 @@ const ImageModule = () => {
           url: imageUrl,
           prompt,
           timestamp: new Date()
-        }, ...prev]);
+        }, ...prev].slice(0, 6));
         setPrompt('');
       }
     } catch (err) {
@@ -397,7 +428,7 @@ const ImageModule = () => {
         {error && <p role="alert" className="mt-2 text-red-300">{error}</p>}
         <button
           onClick={generateImage}
-          disabled={!prompt.trim() || isGenerating}
+          disabled={!prompt.trim() || isGenerating || loadingGallery}
           className="w-full mt-6 py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-bold text-sm flex items-center justify-center gap-2 hover:from-indigo-500 hover:to-violet-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-xl shadow-indigo-600/20 group"
         >
           {isGenerating ? (
@@ -423,6 +454,8 @@ const ImageModule = () => {
           <span className="text-xs text-gray-600 font-mono">{images.length} iterations</span>
         </div>
 
+        {images.length > 0 && <button className="mb-3" disabled={isGenerating || loadingGallery}
+          onClick={() => request('clear', {kind:'image'}).then(() => setImages([])).catch(() => setError('Unable to clear gallery.'))}>Clear gallery</button>}
         {images.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center opacity-20 py-20">
             <Plus size={48} />
