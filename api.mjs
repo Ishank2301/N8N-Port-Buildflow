@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { workspace } from './workspace.mjs';
 import { GoogleGenAI } from '@google/genai';
 
@@ -79,6 +80,19 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
       if (!apiKey) return reply(503, { error: 'The server needs a Gemini key.' });
       const quota = { '/api/chat': 60, '/api/image': 8, '/api/voice': 4 }[req.url];
       if (!quota) return reply(404, { error: 'Unknown operation.' });
+      if (!await store.allow('requests', 120, 60000)) return reply(429, { error: 'Wait before retrying.' });
+      const id = body.requestId ?? randomUUID();
+      if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(id)) {
+        return reply(400, { error: 'Invalid request ID.' });
+      }
+      const kind = req.url.slice(5);
+      if (kind !== 'voice' && !isPrompt(body.prompt)) return reply(400, { error: 'Check your prompt.' });
+      if (kind === 'image' && !['1:1','4:3','16:9'].includes(body.aspectRatio))
+        return reply(400, { error: 'Check your aspect ratio.' });
+      const revision = await store.revision(kind);
+      if (!await store.authorized(req)) return reply(401, { error: 'Sign in again.' });
+      if (!await store.claim(kind + ':' + id))
+        return reply(409, { error: 'This attempt was already received. Check history before trying again.' });
       if (!await store.allow(req.url, quota, 3600000)) return reply(429, { error: 'Hourly workspace limit reached.' });
       if (req.url === '/api/voice') {
         const model = env.GEMINI_VOICE_MODEL || 'gemini-3.8-live';
@@ -113,9 +127,9 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
         const urls = chunks.map(chunk => chunk.web)
           .filter(link => link?.uri?.startsWith('https://'))
           .map(({ uri, title }) => ({ uri, title }));
-        if (!response.text) return reply(422, { error: 'No text returned. Try another prompt.' });
-        await store.save('chat', [{ role: 'user', content: prompt },
-          { role: 'assistant', content: response.text, groundingUrls: urls }]);
+        if (!response.text?.trim()) return reply(422, { error: 'No text returned. Try another prompt.' });
+        if (!await store.save('chat', [{ role: 'user', content: prompt },
+          { role: 'assistant', content: response.text, groundingUrls: urls }], revision)) return reply(409, { error: 'History changed. Result discarded.' });
         return reply(200, { text: response.text, urls });
       }
       if (req.url === '/api/image') {
@@ -132,11 +146,12 @@ export function createApi(env, clientFactory = options => new GoogleGenAI(option
         if (!image) return reply(422, { error: 'No image returned. Try another prompt.' });
         const imageUrl = 'data:' + image.mimeType + ';base64,' + image.data;
         if (imageUrl.length > 8 * 1024 * 1024) return reply(422, { error: 'Image exceeds the gallery size limit.' });
-        await store.save('image', [{ prompt: body.prompt, url: imageUrl }]);
+        if (!await store.save('image', [{ prompt: body.prompt, url: imageUrl }], revision)) return reply(409, { error: 'History changed. Result discarded.' });
         return reply(200, { imageUrl });
       }
       return reply(404, { error: 'Unknown operation.' });
     } catch (error) {
+      if (['AbortError', 'TimeoutError'].includes(error?.name) || error?.status === 504) return reply(504, { error: 'Generation timed out. Check history before retrying.' });
       if (error?.storage) return reply(503, { error: 'Workspace storage is unavailable.' });
       if (error?.status === 429) return reply(429, { error: 'Quota exceeded. Try later.' });
       return reply(502, { error: 'Gemini request failed. Check the server key, model availability and network.' });

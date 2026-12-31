@@ -85,7 +85,8 @@ async function request<T>(operation: string, body: unknown = {}): Promise<T> {
   const res = await fetch('/api/' + operation, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify(['chat', 'image', 'voice'].includes(operation)
+      ? { requestId: crypto.randomUUID(), ...(body as object) } : body),
     signal: AbortSignal.timeout(95000),
   });
   if (!res.headers.get('content-type')?.includes('application/json')) throw Error('The server is unavailable.');

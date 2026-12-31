@@ -31,3 +31,8 @@ Run `npm test`, `npm run lint` and `npm run build`. Tests use a real SQLite data
 4. Check `GET /api/health` for database access and key presence. The Docker health check uses this route, so missing Gemini credentials mark the container unhealthy even when `/api/live` passes. Then sign in, send a real prompt, reload and verify the stored reply. Health alone does not verify provider billing or model availability. Sign out to revoke the eight-hour HTTP-only cookie.
 
 The server limits the entire workspace to 60 chat, eight image and four voice requests per clock hour. Once a generation request reaches the quota check, the server charges an available slot before validating the prompt or contacting the provider. A missing provider key returns 503 before this check. Apply an upstream spending cap and protect the private database and backups. Prompts and image requests leave the server for Gemini. Never share the owner key or use this single workspace as a multi-user application.
+
+
+## Generation attempts
+
+Submit a unique `requestId` for each chat, image or voice request. Reuse the same ID for a transport retry. Replays within 24 hours return 409 without a second provider attempt. Check history before starting a new request. Clearing a gallery or logging out invalidates outstanding saves. The server returns 504 for provider timeouts and keeps the history and database probes available when generation is disabled.

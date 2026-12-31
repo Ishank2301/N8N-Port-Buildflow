@@ -19,6 +19,9 @@ export function postgresWorkspace(env, localDev = false) {
     await sql.begin(async tx => {
       await tx`SELECT pg_advisory_xact_lock(105519, 1)`;
       await tx`CREATE TABLE IF NOT EXISTS lumina_sessions (id BYTEA PRIMARY KEY, expires TIMESTAMPTZ NOT NULL)`;
+      await tx`CREATE TABLE IF NOT EXISTS lumina_attempts (id TEXT PRIMARY KEY, expires TIMESTAMPTZ NOT NULL)`;
+      await tx`CREATE TABLE IF NOT EXISTS lumina_revisions (kind TEXT PRIMARY KEY, value BIGINT DEFAULT 0)`;
+      await tx`INSERT INTO lumina_revisions(kind) VALUES ('chat'),('image'),('voice') ON CONFLICT DO NOTHING`;
       await tx`CREATE TABLE IF NOT EXISTS lumina_quota (operation TEXT PRIMARY KEY, bucket BIGINT NOT NULL, used INTEGER NOT NULL)`;
       await tx`CREATE TABLE IF NOT EXISTS lumina_items (id BIGSERIAL PRIMARY KEY, kind TEXT NOT NULL, payload JSONB NOT NULL)`;
     });
@@ -55,7 +58,10 @@ export function postgresWorkspace(env, localDev = false) {
       return true;
     }),
     logout: query(async (req, res) => {
-      await sql`DELETE FROM lumina_sessions WHERE id = ${bound(req)}`;
+      await sql.begin(async tx => {
+        await tx`UPDATE lumina_revisions SET value=value+1`;
+        await tx`DELETE FROM lumina_sessions WHERE id = ${bound(req)}`;
+      });
       setCookie(res, '', 0);
     }),
     allow: query(async (operation, limit, interval) => {
@@ -72,9 +78,22 @@ export function postgresWorkspace(env, localDev = false) {
       const rows = await sql`SELECT id, payload FROM lumina_items WHERE kind = ${kind} ORDER BY id`;
       return rows.map(row => ({ id: String(row.id), ...row.payload }));
     }),
-    clear: query(async kind => { await sql`DELETE FROM lumina_items WHERE kind = ${kind}`; }),
-    save: query(async (kind, records) => {
-      await sql.begin(async tx => {
+    revision: query(async kind => (await sql`SELECT value FROM lumina_revisions WHERE kind=${kind}`)[0].value),
+    claim: query(async id => {
+      await sql`DELETE FROM lumina_attempts WHERE expires <= now()`;
+      const rows = await sql`INSERT INTO lumina_attempts VALUES (${id},now()+interval '24 hours') ON CONFLICT DO NOTHING RETURNING id`;
+      return rows.length === 1;
+    }),
+    clear: query(async kind => {
+      await sql.begin(async tx=>{
+        await tx`UPDATE lumina_revisions SET value=value+1 WHERE kind=${kind}`;
+        await tx`DELETE FROM lumina_items WHERE kind = ${kind}`;
+      });
+    }),
+    save: query(async (kind, records, expected) => {
+      return sql.begin(async tx => {
+        const [current]=await tx`SELECT value FROM lumina_revisions WHERE kind=${kind} FOR UPDATE`;
+        if (expected !== undefined && current.value !== expected) return false;
         await tx`SELECT pg_advisory_xact_lock(105519, 2)`;
         for (const record of records) {
           const payload = { ...record, timestamp: new Date().toISOString() };
@@ -82,6 +101,7 @@ export function postgresWorkspace(env, localDev = false) {
         }
         await tx`DELETE FROM lumina_items WHERE id IN (
           SELECT id FROM lumina_items WHERE kind = ${kind} ORDER BY id DESC OFFSET ${kind === 'chat' ? 30 : 6})`;
+        return true;
       });
     }),
   };

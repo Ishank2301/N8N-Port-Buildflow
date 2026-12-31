@@ -36,6 +36,9 @@ export function workspace(env) {
     PRAGMA journal_mode = WAL;
     PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS sessions (id BLOB PRIMARY KEY, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS revisions (kind TEXT PRIMARY KEY, value INTEGER DEFAULT 0);
+    INSERT OR IGNORE INTO revisions(kind) VALUES ('chat'),('image'),('voice');
     CREATE TABLE IF NOT EXISTS quota (bucket TEXT PRIMARY KEY, used INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, payload TEXT NOT NULL);
   `);
@@ -56,6 +59,7 @@ export function workspace(env) {
       return true;
     },
     logout(req, res) {
+      db.exec('UPDATE revisions SET value=value+1');
       db.prepare('DELETE FROM sessions WHERE id = ?').run(bound(req));
       setCookie(res, '', 0);
     },
@@ -69,15 +73,35 @@ export function workspace(env) {
       return db.prepare('SELECT id, payload FROM items WHERE kind = ? ORDER BY id').all(kind)
         .map(row => ({ id: String(row.id), ...JSON.parse(row.payload) }));
     },
-    clear(kind) { db.prepare('DELETE FROM items WHERE kind = ?').run(kind); },
-    save(kind, records) {
+    revision(kind) {
+      return db.prepare('SELECT value FROM revisions WHERE kind=?').get(kind).value;
+    },
+    claim(id) {
+      const now=Date.now();
+      db.prepare('DELETE FROM attempts WHERE expires <= ?').run(now);
+      return db.prepare('INSERT OR IGNORE INTO attempts VALUES (?,?)').run(id, now+86400000).changes === 1;
+    },
+    clear(kind) {
       db.exec('BEGIN IMMEDIATE');
       try {
+        db.prepare('UPDATE revisions SET value=value+1 WHERE kind=?').run(kind);
+        db.prepare('DELETE FROM items WHERE kind = ?').run(kind);
+        db.exec('COMMIT');
+      } catch (err) { db.exec('ROLLBACK'); throw err; }
+    },
+    save(kind, records, expected) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (expected !== undefined && this.revision(kind) !== expected) {
+          db.exec('ROLLBACK');
+          return false;
+        }
         for (const record of records) db.prepare('INSERT INTO items(kind,payload) VALUES (?,?)')
           .run(kind, JSON.stringify({ ...record, timestamp: new Date().toISOString() }));
         db.prepare('DELETE FROM items WHERE kind = ? AND id NOT IN (SELECT id FROM items WHERE kind = ? ORDER BY id DESC LIMIT ?)')
           .run(kind, kind, kind === 'chat' ? 30 : 6);
         db.exec('COMMIT');
+        return true;
       } catch (err) { db.exec('ROLLBACK'); throw err; }
     },
   };

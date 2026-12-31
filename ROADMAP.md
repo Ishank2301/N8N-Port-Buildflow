@@ -10,11 +10,13 @@ The tasks below are proposed work. Complete each phase’s checks before expandi
 
 Make provider readiness, quota use and history clearing reliable.
 
-- [ ] In `api.mjs`, validate prompt and aspect ratio before reserving a quota slot. Define a request ID for retries. Count a provider attempt once even if the client reconnects, while retaining rate limits for invalid requests.
-- [ ] Keep `/api/live` scoped to storage and `/api/health` scoped to generation configuration. Use storage liveness for process restarts and show a clear provider-disabled state. Confirm model access separately with an owner-authorized, bounded smoke run.
-- [ ] Coordinate clear and save operations in `postgres.mjs` and `workspace.mjs` using a history revision. Discard late results from requests started before a clear or logout. Handle provider timeouts and empty responses without exposing prompts or diagnostics.
+- [x] In `api.mjs`, validate prompt and aspect ratio before reserving a quota slot. Define a request ID for retries. Count a provider attempt once even if the client reconnects, while retaining rate limits for invalid requests.
+- [x] Keep `/api/live` scoped to storage and `/api/health` scoped to generation configuration. Use storage liveness for process restarts and show a clear provider-disabled state. Confirm model access separately with an owner-authorized, bounded smoke run.
+- [x] Coordinate clear and save operations in `postgres.mjs` and `workspace.mjs` using a history revision. Discard late results from requests started before a clear or logout. Handle provider timeouts and empty responses without exposing prompts or diagnostics.
 
 **Acceptance check** — A missing key leaves history accessible, generation disabled and the quota unchanged. An invalid image request uses no generation slot after the fix. A response arriving after clear cannot restore old content.
+
+**Phase 1 verification** â€” 12 Node tests, TypeScript checks and production build passed. Gemini access remains unverified pending a server key. Provider tests used isolated fixtures.
 
 ## Phase 2 · Production infrastructure and CI/CD
 
