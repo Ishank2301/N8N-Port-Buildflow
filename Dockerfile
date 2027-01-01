@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY index.html index.tsx style.css api.mjs workspace.mjs vite.config.ts tsconfig.json ./
+COPY index.html index.tsx style.css api.mjs workspace.mjs postgres.mjs vite.config.ts tsconfig.json ./
 RUN npm run lint && npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
