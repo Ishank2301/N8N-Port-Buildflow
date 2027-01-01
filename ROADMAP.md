@@ -22,11 +22,13 @@ Make provider readiness, quota use and history clearing reliable.
 
 Exercise both persistence adapters before Vercel promotion.
 
-- [ ] Retain the Node 24 multi-stage `Dockerfile` and non-root runtime. Add Docker Compose for the SQLite service with a persistent volume and a separate PostgreSQL test harness using the Vercel handler. Keep the current container’s SQLite behavior explicit.
-- [ ] Extend the GitHub Actions workflow in `.github/workflows/container.yml` to pull requests. Run `npm ci`, `npm run lint`, `npm test` and `npm run build` with the full dependency set before pruning. Keep offline SDK tests in CI and add transaction, quota and revocation tests against disposable PostgreSQL.
+- [x] Retain the Node 24 multi-stage `Dockerfile` and non-root runtime. Add Docker Compose for the SQLite service with a persistent volume and a separate PostgreSQL test harness using the Vercel handler. Keep the current container’s SQLite behavior explicit.
+- [x] Extend the GitHub Actions workflow in `.github/workflows/container.yml` to pull requests. Run `npm ci`, `npm run lint`, `npm test` and `npm run build` with the full dependency set before pruning. Keep offline SDK tests in CI and add transaction, quota and revocation tests against disposable PostgreSQL.
 - [ ] Exercise `api/[operation].mjs` on the exact Vercel preview origin with separate owner credentials and Neon storage. Check logout, history and provider-disabled behavior before release. Rehearse a rollback against the current schema.
 
 **Acceptance check** — Both adapters pass quota and retention checks for 30 chat messages and six images. The previous release opens existing history, respects revocation and cannot read another environment’s sessions.
+
+**Phase 2 implementation** — Both SQLite and PostgreSQL run under CI, including the hosted handler and stale writes after logout. A live owner-session rollback must be separately confirmed.
 
 ## Phase 3 · Observability and benchmarking
 

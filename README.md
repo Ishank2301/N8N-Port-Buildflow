@@ -36,3 +36,9 @@ The server limits the entire workspace to 60 chat, eight image and four voice re
 ## Generation attempts
 
 Submit a unique `requestId` for each chat, image or voice request. Reuse the same ID for a transport retry. Replays within 24 hours return 409 without a second provider attempt. Check history before starting a new request. Clearing a gallery or logging out invalidates outstanding saves. The server returns 504 for provider timeouts and keeps the history and database probes available when generation is disabled.
+
+## Containers and release checks
+
+The runtime container stores SQLite under /data. Set APP_ORIGIN to the canonical HTTPS origin on your reverse proxy and set a private LUMINA_ACCESS_KEY. Run `docker compose --profile sqlite up --build --wait`. Keep the history volume across restarts. The liveness endpoint works with generation disabled.
+
+For the separate Vercel adapter test set PG_TEST_PASSWORD to a fresh hexadecimal value and run `docker compose --profile postgres run --build --rm check`. PostgreSQL is disposable. Its development certificate is trusted only inside the test container. Use the production Neon connection only on Vercel. Verify preview access, history and revocation with preview credentials. Roll back to a previous deployment while keeping the additive schema.

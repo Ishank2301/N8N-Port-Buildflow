@@ -43,6 +43,9 @@ test('real SQLite survives reopening, limits history, and revokes access', () =>
     assert.equal(store.allow('demo', 1, 3600000), false);
     assert.equal(store.list('chat').length, 30);
     assert.equal(store.list('chat')[0].content, '2');
+    store.save('image', Array.from({length: 8}, (_, i) => ({ content: String(i) })));
+    assert.equal(store.list('image').length, 6);
+    assert.equal(store.list('image')[0].content, '2');
     store.clear('chat');
     assert.equal(store.list('chat').length, 0);
     store.logout(req, res);
@@ -53,4 +56,3 @@ test('real SQLite survives reopening, limits history, and revokes access', () =>
     rmdirSync(dir);
   }
 });
-
